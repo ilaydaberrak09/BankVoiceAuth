@@ -1,1 +1,0 @@
-print("BankVoiceAuth projesi çalışıyor!")
