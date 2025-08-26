@@ -5,3 +5,6 @@ _pycache_
 /data/**/*.flac
 /data/**/*.mp3
 /data/**/*.csv
+
+# results
+/data/**/*.json
