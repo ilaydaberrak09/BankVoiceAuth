@@ -106,6 +106,33 @@ def latest_verify_wav(user_id: str) -> Path:
 def decide(sim: float, threshold: float) -> str:
     return "ONAY" if sim >= threshold else "EK_DOĞRULAMA_SMS"
 
+def clamp01(x: float) -> float:
+    return float(max(0.0, min(1.0, x)))
+
+def compute_anomaly(quality: dict, target_dur=3.0, target_rms=0.01, clip_ref=0.05):
+    """
+    Basit anomali skoru:
+      - dur_score: 0..1 (konuşma süresi / target_dur)
+      - rms_score: 0..1 (konuşma RMS / target_rms)
+      - clip_penalty: 0..1 (clipping_ratio / clip_ref)
+      - anomaly = 1 - (0.5*dur_score + 0.4*rms_score) + 0.3*clip_penalty  → 0 iyi, 1 riskli
+    """
+    dv = float(quality.get("duration_voiced", 0.0))
+    rv = float(quality.get("rms_voiced", 0.0))
+    cr = float(quality.get("clipping_ratio", 0.0))
+
+    dur_score = clamp01(dv / max(1e-9, target_dur))
+    rms_score = clamp01(rv / max(1e-9, target_rms))
+    clip_pen  = clamp01(cr / max(1e-9, clip_ref))
+
+    anomaly = clamp01(1.0 - (0.5 * dur_score + 0.4 * rms_score) + (0.3 * clip_pen))
+    return {
+        "score": anomaly,
+        "dur_score": dur_score,
+        "rms_score": rms_score,
+        "clip_penalty": clip_pen
+    }
+
 def main():
     parser = argparse.ArgumentParser(description="Enroll template + Verify karşılaştırma")
     parser.add_argument("--user", "--musteri", dest="user", required=True, help="Müşteri ID")
@@ -115,6 +142,13 @@ def main():
     parser.add_argument("--min-rms", type=float, default=0.003, help="Kalite kontrol: minimum konuşma RMS")
     parser.add_argument("--trim-top-db", type=float, default=30.0,
                         help="Sessizlik kırpma eşiği (dB). Daha düşük → daha agresif kırpar.")
+    # Anomali hedefleri
+    parser.add_argument("--anom-target-dur", type=float, default=3.0,
+                        help="Anomali için hedef konuşma süresi (sn)")
+    parser.add_argument("--anom-target-rms", type=float, default=0.01,
+                        help="Anomali için hedef konuşma RMS")
+    parser.add_argument("--anom-clip-ref", type=float, default=0.05,
+                        help="Anomali için referans clipping oranı")
     args = parser.parse_args()
 
     user_id = str(args.user)
@@ -138,6 +172,14 @@ def main():
                            min_rms=args.min_rms,
                            top_db=args.trim_top_db)
 
+    # 3.5) Anomali skoru (rapor amaçlı)
+    anom = compute_anomaly(
+        q,
+        target_dur=args.anom_target_dur,
+        target_rms=args.anom_target_rms,
+        clip_ref=args.anom_clip_ref
+    )
+
     # 4) Vektör ve skorlar (özellik çıkarımı tüm kaydı kullanır)
     v_vec = wav_to_vector(verify_path)
     cos = cosine_similarity(template, v_vec)
@@ -160,6 +202,7 @@ def main():
         },
         "threshold": args.threshold,
         "quality": q,
+        "anomaly": anom,
         "decision": decision,
         "timestamp": stamp,
     }
@@ -171,6 +214,7 @@ def main():
     print(f"   Cosine: {cos:.4f} | L2: {dist:.4f} | Eşik: {args.threshold:.2f}")
     if q['issues']:
         print(f"   Kalite uyarıları: {', '.join(q['issues'])}")
+    print(f"   Anomali skoru: {anom['score']:.2f} (0 iyi / 1 riskli)")
     print(f"➡️  KARAR: {decision}")
 
     # 6) JSON raporu kaydet
@@ -183,4 +227,3 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
