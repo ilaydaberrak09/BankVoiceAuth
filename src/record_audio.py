@@ -25,7 +25,7 @@ def record_voice(target_dir: Path, duration: int = DEFAULT_DURATION, samplerate:
                    dtype="float32")
     sd.wait()
     sf.write(str(filepath), audio, samplerate)
-    print(f"✅ Ses kaydedildi: {filepath}")
+    print(f"[OK] Ses kaydedildi: {filepath}")
 
 def main():
     parser = argparse.ArgumentParser(
