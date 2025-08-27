@@ -54,3 +54,17 @@ python -u src/voice_match.py --user 1001 \
   --trim-top-db 25 --min-duration 1.0 \
   --anom-target-dur 3.0 --anom-target-rms 0.01 --anom-clip-ref 0.05
 ```
+
+### Transfer Akışı (1000 TL ve üzeri ses doğrulama)
+
+```bash
+# 1000 TL altı: ses doğrulama yok → direkt onay
+python -u src/transfer_flow.py --user 1001 --amount 900
+
+# 1000 TL ve üzeri: verify kaydı + eşleştirme + (gerekirse) SMS
+python -u src/transfer_flow.py --user 1001 --amount 1500
+
+# SMS yolunu denemek için (eşleştirmeyi zorlaştır): eşiği artır
+python -u src/transfer_flow.py --user 1001 --amount 1500 --threshold 0.99
+# SMS kodu demo: 123456
+```
