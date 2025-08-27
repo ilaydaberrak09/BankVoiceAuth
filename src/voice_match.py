@@ -7,6 +7,13 @@ import argparse
 import numpy as np
 import librosa
 import json
+import sys, os
+if os.name == "nt":
+    try:
+        # UTF-8 yaz, desteklemeyen karakterleri '?' ile değiştir
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 # Dizinler
 BASE_DIR = Path(__file__).resolve().parents[1]  # .../BankVoiceAuth
