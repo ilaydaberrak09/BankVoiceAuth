@@ -8,3 +8,4 @@ _pycache_
 
 # results
 /data/**/*.json
+.env
