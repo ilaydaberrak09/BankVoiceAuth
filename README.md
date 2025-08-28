@@ -68,3 +68,24 @@ python -u src/transfer_flow.py --user 1001 --amount 1500
 python -u src/transfer_flow.py --user 1001 --amount 1500 --threshold 0.99
 # SMS kodu demo: 123456
 ```
+---
+
+## Transfer Akışı (1000 TL eşiği + SMS OTP demo)
+
+Eşik: **1000 TL ve üzeri** işlemlerde ses doğrulaması yapılır. Ses kararı **ONAY** değilse SMS OTP ile ek doğrulama istenir.
+
+### Örnekler
+
+```bash
+# 1) 1000 TL altı → ses doğrulaması yapılmaz
+python -u src/transfer_flow.py --user 1001 --amount 900
+
+# 2) 1000 TL üstü → ses doğrulaması yapılır, "demo" OTP göster
+python -u src/transfer_flow.py --user 1001 --amount 1500 --sms-demo
+
+# 3) Eşiği değiştir (ör. 2000 TL)
+python -u src/transfer_flow.py --user 1001 --amount 1500 --amount-threshold 2000
+
+# 4) Ses eşiğini zorlaştırarak (sırf demo için) OTP’yi garanti tetiklemek:
+python -u src/transfer_flow.py --user 1001 --amount 1500 --sms-demo --threshold 0.999
+```
