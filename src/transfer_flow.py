@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import random
 from pathlib import Path
 from subprocess import run, CompletedProcess
 
@@ -22,7 +23,10 @@ DEFAULT_VERIFY_DURATION = 5        # saniye
 DEFAULT_COSINE_THRESHOLD = 0.82
 DEFAULT_TRIM_TOP_DB = 25.0
 DEFAULT_MIN_DURATION = 1.0         # saniye (trim sonrası)
+
 ANOMALY_RISK_THRESHOLD = 0.70      # 0-1 arası (>= riskli -> ek doğrulama)
+OTP_ATTEMPTS = 3                   # OTP deneme hakkı (demo)
+OTP_DIGITS = 6                     # OTP uzunluğu
 
 # -----------------------
 # Yardımcı: güvenli subprocess
@@ -38,7 +42,7 @@ def run_py(cmd: list[str]) -> CompletedProcess:
         capture_output=True,
         encoding="utf-8",
         errors="replace",
-        env=dict(os.environ, PYTHONIOENCODING="utf-8")
+        env=dict(os.environ, PYTHONIOENCODING="utf-8"),
     )
 
 # -----------------------
@@ -52,14 +56,14 @@ def take_verify_record(user_id: str, duration_sec: int = DEFAULT_VERIFY_DURATION
         "--user", user_id,
         "--duration", str(int(duration_sec)),
     ])
-    # Kayıt script'i stdout'a başarılı mesaj basıyor; returncode 0 ise tamam.
     if cp.returncode == 0:
-        # Son satırı da kullanışlı olsun diye gösterelim
-        line = (cp.stdout or "").strip().splitlines()[-1:] or [""]
-        print("[OK] " + line[0])
+        last = (cp.stdout or "").strip().splitlines()[-1:] or [""]
+        print("[OK] " + last[0])
         return True
     else:
         print("[ERR] Verify kaydı alınamadı.")
+        if cp.stdout:
+            print(cp.stdout.strip())
         if cp.stderr:
             print(cp.stderr.strip())
         return False
@@ -74,7 +78,7 @@ def run_voice_match(user_id: str,
                     trim_top_db: float = DEFAULT_TRIM_TOP_DB,
                     min_duration: float = DEFAULT_MIN_DURATION) -> tuple[str | None, float | None, str | None]:
     """
-    voice_match.py çağırılır. Konsol çıktısından rapor path'i ayıklanır,
+    voice_match.py çağrılır. Konsol çıktısından rapor path'i ayıklanır,
     JSON rapordan decision ve anomaly.score okunur.
 
     Dönüş: (decision, anomaly_score, report_path)
@@ -107,7 +111,6 @@ def run_voice_match(user_id: str,
     decision = None
     anomaly = None
 
-    # Raporu oku (varsa)
     if report_path:
         try:
             p = Path(report_path)
@@ -120,7 +123,6 @@ def run_voice_match(user_id: str,
         except Exception as e:
             print(f"[WARN] Rapor okunamadı: {report_path} -> {e}")
 
-    # Konsola özet
     if decision:
         if anomaly is not None:
             print(f"[OK] Ses kararı: {decision} | Anomali: {anomaly:.2f}")
@@ -132,10 +134,37 @@ def run_voice_match(user_id: str,
     return decision, anomaly, report_path
 
 # -----------------------
+# DEMO: SMS OTP akışı (simülasyon)
+# -----------------------
+def demo_sms_otp(user_id: str, attempts: int = OTP_ATTEMPTS, digits: int = OTP_DIGITS) -> bool:
+    """
+    Gerçek SMS entegrasyonu yerine DEMO için OTP üretir, "gönderildi" der ve kullanıcıdan girmesini ister.
+    Doğru girilirse True, aksi halde False döner.
+    """
+    code = f"{random.randint(0, 10**digits - 1):0{digits}d}"
+    print("[INFO] EK DOĞRULAMA: SMS OTP gerekiyor.")
+    print("[DEMO] SMS gönderildi (simülasyon).")
+    print(f"[DEMO] OTP (gösterim amaçlı): {code}")  # Gerçekte KESİNLİKLE YAZILMAZ!
+
+    try:
+        for left in range(attempts, 0, -1):
+            entered = input(f"OTP kodunu giriniz ({left} hak): ").strip()
+            if entered == code:
+                print("[OK] SMS OTP doğrulandı.")
+                return True
+            else:
+                print("[WARN] Hatalı kod.")
+    except KeyboardInterrupt:
+        print("\n[WARN] Kullanıcı OTP girişini iptal etti.")
+
+    print("[ERR] SMS OTP doğrulanamadı.")
+    return False
+
+# -----------------------
 # Ana akış
 # -----------------------
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Para transferi akışı (ses doğrulama + anomali)")
+    ap = argparse.ArgumentParser(description="Para transferi akışı (ses doğrulama + SMS OTP fallback)")
     ap.add_argument("--user", required=True, help="Müşteri ID")
     ap.add_argument("--amount", required=True, type=float, help="Transfer tutarı (TL)")
     ap.add_argument("--amount-threshold", type=float, default=DEFAULT_AMOUNT_THRESHOLD,
@@ -148,6 +177,9 @@ def main() -> int:
                     help=f"Sessizlik kırpma dB. Varsayılan: {DEFAULT_TRIM_TOP_DB}")
     ap.add_argument("--min-duration", type=float, default=DEFAULT_MIN_DURATION,
                     help=f"Trim sonrası min konuşma süresi (sn). Varsayılan: {DEFAULT_MIN_DURATION}")
+    ap.add_argument("--sms-demo", action="store_true",
+                    help="EK_DOĞRULAMA_SMS durumunda demo SMS OTP akışını çalıştır.")
+
     args = ap.parse_args()
 
     user_id = str(args.user)
@@ -163,8 +195,7 @@ def main() -> int:
         return 0
 
     # Limit ve üzeri: verify kaydı al ve eşleştirme yap
-    ok = take_verify_record(user_id=user_id, duration_sec=int(args.duration))
-    if not ok:
+    if not take_verify_record(user_id=user_id, duration_sec=int(args.duration)):
         print("=> NİHAİ KARAR: EK_DOĞRULAMA_SMS (kayıt alınamadı)")
         return 0
 
@@ -175,10 +206,11 @@ def main() -> int:
         min_duration=args.min_duration,
     )
 
-    # Karar mantığı
+    # Varsayılan final karar
     final = "EK_DOĞRULAMA_SMS"
+
+    # Ses kararını yorumla
     if decision == "ONAY":
-        # Anomali yoksa veya düşükse onay; yüksekse SMS
         if (anomaly is None) or (anomaly < ANOMALY_RISK_THRESHOLD):
             print("[OK] Ses onayı ve kalite uygun.")
             final = "ONAY"
@@ -188,6 +220,13 @@ def main() -> int:
     else:
         print("[WARN] Ses kararı onay değil; ek doğrulama gerekli.")
         final = "EK_DOĞRULAMA_SMS"
+
+    # SMS DEMO (opsiyon)
+    if final == "EK_DOĞRULAMA_SMS" and args.sms_demo:
+        if demo_sms_otp(user_id):
+            final = "ONAY"
+        else:
+            final = "RED"
 
     print(f"=> NİHAİ KARAR: {final}")
     return 0
