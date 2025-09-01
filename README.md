@@ -89,3 +89,7 @@ python -u src/transfer_flow.py --user 1001 --amount 1500 --amount-threshold 2000
 # 4) Ses eşiğini zorlaştırarak (sırf demo için) OTP’yi garanti tetiklemek:
 python -u src/transfer_flow.py --user 1001 --amount 1500 --sms-demo --threshold 0.999
 ```
+### TOTP Notları
+- Kod **boşluksuz** girilmelidir (örn: 123456).
+- Telefon ve bilgisayar **saatleri senkron** olmalıdır (NTP). TOTP genelde **30 sn** penceresi kullanır.
+- Kod yanlışsa bir sonraki koda kadar bekleyip tekrar deneyin.
