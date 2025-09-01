@@ -1,220 +1,298 @@
-# src/transfer_flow.py
 from __future__ import annotations
-
+from pathlib import Path
 import argparse
-import re
 import subprocess
 import sys
-from pathlib import Path
-from typing import Tuple, Optional
-from datetime import datetime
+import json
+import re
+import time
 
-# --- Proje yolları
-BASE_DIR = Path(__file__).resolve().parents[1]
-SRC_DIR = Path(__file__).resolve().parent
+# ============== Proje dizinleri ==============
+BASE_DIR = Path(__file__).resolve().parents[1]   # .../BankVoiceAuth
 DATA_DIR = BASE_DIR / "data"
+ENROLL_DIR = DATA_DIR / "enroll"
 VERIFY_DIR = DATA_DIR / "verify"
-RESULTS_DIR = DATA_DIR / "results"
-RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+OTP_DIR    = DATA_DIR / "otp"
 
-# src içinden otp_totp modülünü görebilmek için
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
-from otp_totp import verify as totp_verify, secret_path as totp_secret_path  # type: ignore
-
-
-# ---------- yardımcılar ----------
-def run_py(args: list[str]) -> Tuple[int, str, str]:
-    """Alt süreç (python) çalıştır, UTF-8/replace ile güvenli oku."""
-    p = subprocess.run(
-        [sys.executable, *args],
-        cwd=str(BASE_DIR),
+# ============== Yardımcılar ==============
+def run_py(script_rel: str, args: list[str]) -> subprocess.CompletedProcess:
+    """
+    Alt komutu güvenli şekilde çalıştırır; UTF-8 + errors='replace' ile okur.
+    """
+    script_path = str(BASE_DIR / script_rel)
+    cp = subprocess.run(
+        [sys.executable, script_path, *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
     )
-    return p.returncode, p.stdout, p.stderr
+    return cp
 
+def count_wavs(p: Path) -> int:
+    return len(list(p.glob("*.wav")))
 
-def run_record(user_id: str, duration: int) -> Optional[Path]:
-    """verify kaydı al ve yolunu döndür; hata varsa None."""
-    out = VERIFY_DIR / user_id
-    out.mkdir(parents=True, exist_ok=True)
-    code, so, se = run_py(["src/record_audio.py", "--mode", "verify", "--user", user_id, "--duration", str(int(duration))])
-    if code != 0:
-        print("[ERR] record_audio başarısız.")
-        if se.strip():
-            print(se.strip())
-        return None
-    # record_audio stdout'undan son oluşturulan dosyayı yakala
-    m = re.search(r"Ses kaydedildi:\s*(.+\.wav)", so)
-    if not m:
-        print("[ERR] verify dosyası yakalanamadı.")
-        return None
-    path = Path(m.group(1).strip())
-    print("[OK]", f"Ses kaydedildi: {path}")
-    return path
+def parse_voice_decision(stdout: str) -> tuple[str|None, float|None]:
+    """
+    voice_match.py çıktısından KARAR ve (varsa) anomali skorunu ayıklar.
+    Döner: ("ONAY" | "EK_DOĞRULAMA_SMS" | "RED" | None, anomaly or None)
+    """
+    decision = None
+    anomaly = None
 
+    # "KARAR: ONAY" satırı
+    for line in stdout.splitlines():
+        if "KARAR:" in line:
+            m = re.search(r"KARAR:\s*([A-ZÇĞİÖŞÜ_]+)", line)
+            if m:
+                decision = m.group(1).strip()
+        if "Anomali" in line and ":" in line:
+            m2 = re.search(r"Anomali:\s*([0-9]+(\.[0-9]+)?)", line)
+            if m2:
+                try:
+                    anomaly = float(m2.group(1))
+                except ValueError:
+                    pass
+    return decision, anomaly
 
-def run_voice_match(user_id: str, threshold: float, trim_db: float, min_dur: float) -> Tuple[str, Optional[float]]:
-    """voice_match.py çalıştır, KARAR ve (varsa) anomali skorunu döndür."""
-    code, so, se = run_py([
-        "src/voice_match.py",
-        "--user", user_id,
-        "--threshold", str(threshold),
-        "--trim-top-db", str(trim_db),
-        "--min-duration", str(min_dur),
-    ])
-    if code != 0:
-        print("[ERR] voice_match sırasında hata.")
-        if se.strip():
-            print(se.strip())
-        return "HATA", None
+def user_enroll_dir(user_id: str|int) -> Path:
+    return ENROLL_DIR / str(user_id)
 
-    # KARAR: ONAY / EK_DOĞRULAMA_SMS
-    dec = "BILINMIYOR"
-    m = re.search(r"KARAR:\s*([A-Z_]+)", so)
-    if m:
-        dec = m.group(1).strip()
+def user_verify_dir(user_id: str|int) -> Path:
+    return VERIFY_DIR / str(user_id)
 
-    anom = None
-    m2 = re.search(r"Anomali(?:\s*skoru)?:\s*([0-9.]+)", so)
-    if m2:
-        try:
-            anom = float(m2.group(1))
-        except ValueError:
-            anom = None
+# --------- TOTP doğrulama ---------
+def verify_totp_for_user(user_id: str|int, code: str) -> bool:
+    """
+    data/otp/user-<id>.json içindeki secret ile TOTP doğrular.
+    Not: pyotp gerekir. (pip install pyotp)
+    """
+    try:
+        import pyotp
+    except ImportError:
+        print("[ERR] TOTP için 'pyotp' gerekli. Kurulum: pip install pyotp")
+        return False
 
-    print("[OK]", f"Ses kararı: {dec}" + (f" | Anomali: {anom:.2f}" if anom is not None else ""))
-    return dec, anom
+    secret_path = OTP_DIR / f"user-{user_id}.json"
+    if not secret_path.exists():
+        print(f"[ERR] TOTP secret bulunamadı: {secret_path}")
+        print("      Enroll: python -u src/otp_totp.py --enroll --user", user_id)
+        return False
 
+    try:
+        data = json.loads(secret_path.read_text(encoding="utf-8"))
+        secret = data.get("secret")
+        if not secret:
+            print("[ERR] Secret JSON'da 'secret' alanı yok.")
+            return False
+    except Exception as e:
+        print("[ERR] Secret okunamadı:", e)
+        return False
 
-# ---------- ana akış ----------
+    # 30s pencere, küçük drift'e tolerans (valid_window=1 → ±30s)
+    totp = pyotp.TOTP(secret)
+    return bool(totp.verify(code.replace(" ", ""), valid_window=1))
+
+# --------- OTP adımı (sms demo veya totp) ---------
+def otp_flow(user_id: str|int, provider: str, show_otp: bool) -> bool:
+    """
+    provider: 'sms' (demo) veya 'totp'
+    True dönerse OTP BAŞARILI demektir.
+    """
+    if provider == "sms":
+        # DEMO: rastgele 6 haneli kod üret ve göster
+        import secrets
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        if show_otp:
+            print(f"[DEBUG] OTP (test): {code}")
+        print("[DEMO SMS] OTP gönderildi (simülasyon).")
+        for left in range(3, 0, -1):
+            entered = input(f"OTP kodunu giriniz ({left} hak): ").strip()
+            if entered == code:
+                print("[OK] SMS OTP doğrulandı.")
+                return True
+            print("[WARN] Kod hatalı.")
+        print("[ERR] OTP doğrulanamadı.")
+        return False
+
+    elif provider == "totp":
+        for left in range(3, 0, -1):
+            entered = input("OTP kodunu giriniz (TOTP): ").strip()
+            ok = verify_totp_for_user(user_id, entered)
+            print(f"[OK] TOTP doğrulama: {'BAŞARILI' if ok else 'BAŞARISIZ'}")
+            if ok:
+                print("[OK] TOTP doğrulandı.")
+                return True
+            print(f"[WARN] Kod hatalı. Kalan hak: {left-1}")
+        print("[ERR] OTP doğrulanamadı.")
+        return False
+
+    else:
+        print("[ERR] Desteklenmeyen OTP sağlayıcı:", provider)
+        return False
+
+# --------- OTP sonrası otomatik ENROLL ---------
+def post_otp_auto_enroll(user_id: str|int, samples: int|None, duration: int) -> None:
+    """
+    samples:
+      - None ise: Kullanıcıda enroll yoksa otomatik 2 alınır, varsa 0.
+      - 0/1/2/... verilirse: Direkt o sayı kadar alınır.
+    """
+    enroll_dir = user_enroll_dir(user_id)
+    exists = count_wavs(enroll_dir)
+
+    if samples is None:
+        to_take = 2 if exists == 0 else 0
+    else:
+        to_take = max(0, int(samples))
+
+    if to_take <= 0:
+        return
+
+    print(f"[INFO] OTP sonrası otomatik enroll başlıyor (adet={to_take}, süre={duration}s)...")
+    for i in range(1, to_take + 1):
+        print(f"[INFO] Enroll {i}/{to_take} alınıyor...")
+        cp = run_py("src/record_audio.py", [
+            "--mode", "enroll",
+            "--user", str(user_id),
+            "--duration", str(int(duration)),
+        ])
+        if cp.returncode != 0:
+            print("[ERR] Enroll alınamadı.")
+            if cp.stderr:
+                print(cp.stderr)
+            else:
+                print(cp.stdout)
+            break
+        print(cp.stdout.strip())
+        # Kullanıcıya nefes payı
+        time.sleep(0.5)
+    print("[OK] OTP sonrası enroll işlemi tamamlandı.")
+
+# ============== Ana akış ==============
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Para transferi + ses doğrulama + OTP")
-    ap.add_argument("--user", required=True, help="Kullanıcı ID")
-    ap.add_argument("--amount", required=True, type=float, help="Tutar (TL)")
-    ap.add_argument("--amount-threshold", type=float, default=1000.0,
-                    help="Bu tutar ve üzeri için ses doğrulama zorunlu (varsayılan: 1000)")
-    ap.add_argument("--duration", type=int, default=5, help="Verify kayıt süresi (sn)")
-    ap.add_argument("--threshold", type=float, default=0.82, help="Ses eşleşme eşiği (cosine)")
-    ap.add_argument("--trim-top-db", type=float, default=25.0, help="Sessizlik kırpma dB")
-    ap.add_argument("--min-duration", type=float, default=1.0, help="Konuşma min. süre (sn)")
+    p = argparse.ArgumentParser(description="Transfer akışı (ses + OTP)")
+    p.add_argument("--user", required=True, help="Müşteri ID")
+    p.add_argument("--amount", required=True, type=float, help="Tutar (TL)")
+    p.add_argument("--amount-threshold", type=float, default=1000.0,
+                   help="Bu tutar ve üzeri işlemlerde ses doğrulama istenir.")
+
+    # Ses doğrulama parametreleri
+    p.add_argument("--duration", type=int, default=5, help="verify kayıt süresi (sn)")
+    p.add_argument("--threshold", type=float, default=0.82, help="cosine eşik (0-1)")
+    p.add_argument("--trim-top-db", type=float, default=25.0)
+    p.add_argument("--min-duration", type=float, default=1.0)
 
     # OTP seçenekleri
-    ap.add_argument("--otp-provider", choices=["sms", "totp", "none"], default="sms",
-                    help="EK_DOĞRULAMA gerektiğinde hangi OTP yolu kullanılacak")
-    ap.add_argument("--sms-provider", choices=["demo"], default="demo",
-                    help="SMS için sağlayıcı (demo kalır)")
-    ap.add_argument("--sms-to", default="+900000000000", help="SMS gidecek numara (demo)")
-    ap.add_argument("--show-otp", action="store_true", help="Demo OTP'yi ekranda göster")
-    ap.add_argument("--force-otp", action="store_true", help="Ses onaylasa bile OTP iste")
-    ap.add_argument("--show-totp", action="store_true", help="TOTP akışında test için o anki kodu göster")
+    p.add_argument("--otp-provider", choices=["sms", "totp"], default="sms",
+                   help="OTP sağlayıcı: sms (demo) veya totp")
+    p.add_argument("--show-otp", action="store_true",
+                   help="Demo SMS için kodu konsolda göster")
+    p.add_argument("--force-otp", action="store_true",
+                   help="Sesi geçsen bile OTP iste")
 
-    args = ap.parse_args()
+    # Yeni: OTP sonrası otomatik ENROLL
+    p.add_argument("--post-otp-samples", type=int, default=None,
+                   help="OTP başarılı olursa alınacak enroll sayısı. "
+                        "Varsayılan: enroll yoksa 2, varsa 0.")
+    p.add_argument("--post-otp-duration", type=int, default=5,
+                   help="Her bir post-OTP enroll süresi (sn).")
 
-    user = str(args.user)
-    amt = float(args.amount)
-    print("[INFO]", f"Kullanıcı: {user} | Tutar: {amt:.2f} TL")
-    print("[INFO]", f"Ses doğrulama eşiği: {args.amount_threshold:.0f} TL ve üzeri")
+    args = p.parse_args()
+    user_id = str(args.user)
 
-    # 1) Eşik kontrolü
-    if amt < args.amount_threshold and not args.force_otp:
+    print(f"[INFO] Kullanıcı: {user_id} | Tutar: {args.amount:.2f} TL")
+    print(f"[INFO] Ses doğrulama eşiği: {args.amount_threshold:.0f} TL ve üzeri")
+
+    # 1) Eşik altı → direkt onay (force_otp yoksa)
+    if args.amount < args.amount_threshold and not args.force_otp:
         print("[INFO] Eşik altı: ses doğrulama gerekmiyor.")
         print("=> NİHAİ KARAR: ONAY")
         return 0
 
-    # 2) Verify kaydı
+    # 2) Enroll var mı?
+    enroll_dir = user_enroll_dir(user_id)
+    enroll_count = count_wavs(enroll_dir)
+
+    # 3) Eğer enroll yoksa önce OTP ile kimlik doğrula → sonra enroll topla
+    if enroll_count == 0:
+        print("[WARN] Bu kullanıcı için enroll kayıt yok.")
+        print("[INFO] OTP ile kimlik doğrulaması istenecek.")
+        otp_ok = otp_flow(user_id, args.otp_provider, args.show_otp)
+        if not otp_ok:
+            print("=> NİHAİ KARAR: RED")
+            return 1
+
+        # OTP başarılı → otomatik enroll (varsayılan 2 adet)
+        post_otp_auto_enroll(
+            user_id,
+            samples=args.post_otp_samples,         # None ise: yoksa 2, varsa 0
+            duration=args.post_otp_duration
+        )
+        print("=> NİHAİ KARAR: ONAY")
+        return 0
+
+    # 4) Enroll varsa: verify kaydı al → voice_match
     print("[INFO] Verify kaydı alınıyor...")
-    wav = run_record(user, args.duration)
-    if not wav:
-        print("=> NİHAİ KARAR: RED")
-        return 2
+    cp_rec = run_py("src/record_audio.py", [
+        "--mode", "verify",
+        "--user", user_id,
+        "--duration", str(int(args.duration)),
+    ])
+    if cp_rec.returncode != 0:
+        print("[ERR] Verify kaydı alınamadı.")
+        if cp_rec.stderr:
+            print(cp_rec.stderr)
+        else:
+            print(cp_rec.stdout)
+        return 1
+    print(cp_rec.stdout.strip())
 
-    # 3) Ses eşleştirme
+    # voice_match
     print("[INFO] Ses eşleştirme çalışıyor...")
-    decision, anom = run_voice_match(user, args.threshold, args.trim_top_db, args.min_duration)
+    cp_vm = run_py("src/voice_match.py", [
+        "--user", user_id,
+        "--threshold", str(args.threshold),
+        "--trim-top-db", str(args.trim_top_db),
+        "--min-duration", str(args.min_duration),
+    ])
+    if cp_vm.returncode != 0:
+        print("[ERR] voice_match sırasında hata.")
+        if cp_vm.stderr:
+            print(cp_vm.stderr)
+        if cp_vm.stdout:
+            print(cp_vm.stdout)
+        return 1
 
-    require_otp = args.force_otp or (decision != "ONAY")
-    if not require_otp:
+    out = cp_vm.stdout
+    decision, anomaly = parse_voice_decision(out)
+    if anomaly is not None and decision:
+        print(f"[OK] Ses kararı: {decision} | Anomali: {anomaly:.2f}")
+    elif decision:
+        print(f"[OK] Ses kararı: {decision}")
+
+    # 5) Ses onay ise ve force_otp yoksa → bitir
+    if decision == "ONAY" and not args.force_otp:
         print("[OK] Ses onayı ve kalite uygun.")
         print("=> NİHAİ KARAR: ONAY")
         return 0
 
-    print("[WARN] Ses kararı onay değil; ek doğrulama gerekli.")
-
-    # 4) OTP yolu
-    if args.otp_provider == "none":
-        print("[ERR] OTP kapalı iken ek doğrulama gerekiyor. İşlem reddedildi.")
+    # 6) Aksi halde OTP
+    print("[WARN] Ses kararı onay değil veya force_otp açık; ek doğrulama gerekli.")
+    otp_ok = otp_flow(user_id, args.otp_provider, args.show_otp)
+    if not otp_ok:
         print("=> NİHAİ KARAR: RED")
-        return 3
+        return 1
 
-    if args.otp_provider == "totp":
-        # secret var mı?
-        if not totp_secret_path(user).exists():
-            print("[ERR] Bu kullanıcı için TOTP secret yok. Önce şu komutla enroll edin:")
-            print(f"     python -u src/otp_totp.py --enroll --user {user} --issuer BankVoiceAuth --label {user}")
-            print("=> NİHAİ KARAR: RED")
-            return 4
+    # 7) OTP geçtiyse opsiyonel/en azından ilk kez enroll toplayalım
+    post_otp_auto_enroll(
+        user_id,
+        samples=args.post_otp_samples,   # None ise: enroll yoksa 2, varsa 0
+        duration=args.post_otp_duration
+    )
 
-        if args.show_totp:
-            # Test amaçlı: anlık kodu göstermek (gerçek hayatta gösterilmez)
-            try:
-                import json
-                import pyotp  # type: ignore
-                with totp_secret_path(user).open("r", encoding="utf-8") as f:
-                    sec = json.load(f)["secret"]
-                print("[DEBUG] TOTP (test):", pyotp.TOTP(sec).now())
-            except Exception:
-                pass
-
-        # 3 hak ver
-        for attempt in range(3):
-            try:
-                code = input("OTP kodunu giriniz (TOTP): ").strip()
-            except KeyboardInterrupt:
-                print("\n[ERR] Kullanıcı iptal etti.")
-                print("=> NİHAİ KARAR: RED")
-                return 5
-            if totp_verify(user, code):
-                print("[OK] TOTP doğrulandı.")
-                print("=> NİHAİ KARAR: ONAY")
-                return 0
-            else:
-                print("[WARN] Kod hatalı. Kalan hak:", 2 - attempt)
-        print("[ERR] OTP doğrulanamadı.")
-        print("=> NİHAİ KARAR: RED")
-        return 6
-
-    # sms (demo)
-    if args.otp_provider == "sms":
-        from random import randint
-        otp = f"{randint(0, 999999):06d}"
-        if args.show_otp:
-            print("[DEBUG] OTP (test):", otp)
-        print(f"[DEMO SMS] to={args.sms_to} body=BankVoiceAuth OTP Kodunuz: {otp}")
-        print("[DEMO] SMS gönderildi (simülasyon).")
-        for attempt in range(3):
-            try:
-                code = input("OTP kodunu giriniz (SMS): ").strip()
-            except KeyboardInterrupt:
-                print("\n[ERR] Kullanıcı iptal etti.")
-                print("=> NİHAİ KARAR: RED")
-                return 7
-            if code == otp:
-                print("[OK] SMS OTP doğrulandı.")
-                print("=> NİHAİ KARAR: ONAY")
-                return 0
-            else:
-                print("[WARN] Kod hatalı. Kalan hak:", 2 - attempt)
-        print("[ERR] OTP doğrulanamadı.")
-        print("=> NİHAİ KARAR: RED")
-        return 8
-
-    print("[ERR] Desteklenmeyen otp-provider:", args.otp_provider)
-    print("=> NİHAİ KARAR: RED")
-    return 9
+    print("=> NİHAİ KARAR: ONAY")
+    return 0
 
 
 if __name__ == "__main__":
