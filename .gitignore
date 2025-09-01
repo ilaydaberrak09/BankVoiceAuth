@@ -9,3 +9,7 @@ _pycache_
 # results
 /data/**/*.json
 .env
+
+# otp secrets
+/data/otp/*.json
+/data/otp/*.png
