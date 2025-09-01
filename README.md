@@ -100,3 +100,11 @@ python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider tot
 python -u src/transfer_flow.py --user <USER_ID> --amount 900
 python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider totp
 python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider sms --show-otp
+python -u src/otp_totp.py --enroll --user <USER_ID> --issuer BankVoiceAuth --label <USER_ID>
+cmd.exe /c start "" "data/otp/user-<USER_ID>.png"
+python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider totp \
+  --post-otp-samples 3 --post-otp-duration 4
+python -u src/transfer_flow.py --user <USER_ID> --amount 900
+python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider totp
+
+python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider sms --show-otp
