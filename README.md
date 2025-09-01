@@ -93,3 +93,10 @@ python -u src/transfer_flow.py --user 1001 --amount 1500 --sms-demo --threshold 
 - Kod **boşluksuz** girilmelidir (örn: 123456).
 - Telefon ve bilgisayar **saatleri senkron** olmalıdır (NTP). TOTP genelde **30 sn** penceresi kullanır.
 - Kod yanlışsa bir sonraki koda kadar bekleyip tekrar deneyin.
+ python -u src/otp_totp.py --enroll --user <USER_ID> --issuer BankVoiceAuth --label <USER_ID>
+python -u src/otp_totp.py --enroll --user <USER_ID> --issuer BankVoiceAuth --label <USER_ID<
+cmd.exe /c start "" "data/otp/user-<USER_ID>.png
+python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider totp\ --post-otp-samples 3 --post-otp-duration 4
+python -u src/transfer_flow.py --user <USER_ID> --amount 900
+python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider totp
+python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider sms --show-otp
