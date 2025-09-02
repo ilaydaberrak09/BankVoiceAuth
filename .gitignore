@@ -5,3 +5,4 @@ __pycache__/
 /data/otp/*.json
 /data/otp/*.png
 .env
+.env.bak
