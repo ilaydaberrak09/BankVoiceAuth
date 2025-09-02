@@ -6,3 +6,6 @@ __pycache__/
 /data/otp/*.png
 .env
 .env.bak
+
+# Audio (ignore all wav under data)
+/data/**/*.wav
