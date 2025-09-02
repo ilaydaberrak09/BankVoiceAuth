@@ -9,3 +9,7 @@ __pycache__/
 
 # Audio (ignore all wav under data)
 /data/**/*.wav
+
+/data/enroll/
+/data/verify/
+/data/raw/
