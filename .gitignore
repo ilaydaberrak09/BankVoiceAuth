@@ -13,3 +13,4 @@ __pycache__/
 /data/enroll/
 /data/verify/
 /data/raw/
+/data/logs/*.csv
