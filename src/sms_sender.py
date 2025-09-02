@@ -50,3 +50,8 @@ def get_sms_client(provider: str) -> SMSClient:
     if provider == "twilio":
         return TwilioSMSClient()
     return DemoSMSClient()
+
+# src/sms_sender.py (opsiyonel - demo)
+def send_sms_demo(to_number: str, body: str) -> bool:
+    print(f"[DEMO SMS] to={to_number} body={body}")
+    return True
