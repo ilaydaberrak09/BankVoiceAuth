@@ -1,27 +1,6 @@
-_pycache_
-
-# project data
-/data/**/*.wav
-/data/**/*.flac
-/data/**/*.mp3
-/data/**/*.csv
-
-# results
-/data/**/*.json
-.env
-
-# otp secrets
-/data/otp/*.json
-/data/otp/*.png
-
-# Python cache
 __pycache__/
 *.pyc
-
-# OTP secrets
-/data/otp/*.json
-/data/otp/*.png
-
-# Results & features
 /data/results/*.json
 /data/features/*.csv
+/data/otp/*.json
+/data/otp/*.png
