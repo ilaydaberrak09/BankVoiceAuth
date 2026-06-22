@@ -1,117 +1,176 @@
-# BankVoiceAuth
-Voice biometric authentication system for banking.
-## Kullanım
+# BankVoiceAuth - Bank Voice Authentication System
 
-### Sanal ortam ve kurulum
+Modern bankacılık için ses biyometrik doğrulama sistemi. FastAPI, PostgreSQL ve Docker ile geliştirilmiştir.
+
+## 🚀 Özellikler
+
+- **Ses Biyometrik Doğrulama**: MFCC özellik çıkarımı ve cosine similarity ile ses doğrulama
+- **OTP Fallback**: Ses doğrulama başarısız olursa email ile OTP gönderimi
+- **Para Transferi**: 1000 TL altı direkt onay, 1000 TL üzeri ses doğrulama
+- **Interactive CLI**: Kullanıcı dostu komut satırı arayüzü
+- **Docker Support**: Kolay kurulum ve dağıtım
+
+## 📋 Sistem Gereksinimleri
+
+- Python 3.8+
+- Docker & Docker Compose
+- PostgreSQL
+- Mikrofon erişimi
+
+## 🛠️ Kurulum
+
+### 1. Projeyi klonlayın
 ```bash
-cd ~/Desktop/BankVoiceAuth
-source venv/Scripts/activate
+git clone <repository-url>
+cd BankVoiceAuth
+```
+
+### 2. Sanal ortam oluşturun
+```bash
+python -m venv venv
+source venv/Scripts/activate  # Windows
+# veya
+source venv/bin/activate      # Linux/Mac
+```
+
+### 3. Bağımlılıkları yükleyin
+```bash
 pip install -r requirements.txt
 ```
-### Dizin yapısı
-```text
-data/
-  enroll/<USER_ID>/*.wav   # İlk kayıtlar (şablon)
-  verify/<USER_ID>/*.wav   # İşlem anı kayıtları
-  raw/*.wav                # Genel/deneme kayıtları
-  features/*.csv           # MFCC öznitelikleri (gitignore)
-  results/*.json           # Karar raporları (gitignore)
-```
-### ses kaydı
-```bash 
-python src/record_audio.py --mode enroll --user 1001 --duration 5
-python src/record_audio.py --mode verify --user 1001 --duration 5
-python src/record_audio.py --duration 2
-```
-### MFCC çıkarımı
-```bash
-python -u src/extract_mfcc.py --mode enroll --user 1001 --out data/features/mfcc_enroll_1001.csv
-python -u src/extract_mfcc.py --mode verify --user 1001 --out data/features/mfcc_verify_1001.csv
-python -u src/extract_mfcc.py --mode raw    --out data/features/mfcc_raw.csv
-```
-### Eşleştirme & Karar
 
+### 4. Gmail SMTP ayarları
 ```bash
-# Varsayılan eşik: 0.82 (cosine). Kalite kontrolü aktiftir.
-python -u src/voice_match.py --user 1001
-
-# Sessizlik kırpma ve kalite eşikleri (gerekirse ayarla)
-python -u src/voice_match.py --user 1001 --trim-top-db 25 --min-duration 1.0
-python -u src/voice_match.py --user 1001 --threshold 0.85
-````
-### Gerekirse:
-```bash
-python -u src/voice_match.py --user 1001 --trim-top-db 25 --min-duration 1.0
-python -u src/voice_match.py --user 1001 --threshold 0.85
-```
-### anomali skoru
-```bash
-anomaly = clamp01( 1 - (0.5*dur_score + 0.4*rms_score) + 0.3*clip_penalty )
-```
-### örnek
-```bash
-python -u src/voice_match.py --user 1001 \
-  --trim-top-db 25 --min-duration 1.0 \
-  --anom-target-dur 3.0 --anom-target-rms 0.01 --anom-clip-ref 0.05
+export GMAIL_USERNAME="your-email@gmail.com"
+export GMAIL_APP_PASSWORD="your-app-password"
 ```
 
-### Transfer Akışı (1000 TL ve üzeri ses doğrulama)
+## 🚀 Kullanım
+
+### 1. Sunucuyu başlatın
+```bash
+cd src
+python api_server.py
+```
+
+### 2. CLI Client'ı çalıştırın
+```bash
+cd ~/Desktop/BankVoiceAuth
+python cli_client.py
+```
+
+## 📱 Test Senaryoları
+
+### Senaryo 1: Yeni Kullanıcı Kaydı
+1. **Ad Soyad**: İsim girin
+2. **Telefon**: Telefon numarası girin
+3. **Email**: Email adresi girin
+4. **Ses Kaydı**: "Merhaba ben (adınızı söyleyin)" cümlesini söyleyin (10 saniye)
+
+### Senaryo 2: Para Transferi (1000 TL Altı)
+- **Tutar**: 500 TL
+- **Sonuç**: Direkt onay, ses doğrulama gerekmez
+
+### Senaryo 3: Para Transferi (1000 TL Üzeri)
+- **Tutar**: 1500 TL
+- **Ses Doğrulama**: "Merhaba ben (adınızı söyleyin)" cümlesini söyleyin
+- **Başarılı**: İşlem onaylanır
+- **Başarısız**: OTP kodu email ile gönderilir
+
+### Senaryo 4: OTP Doğrulama
+- **OTP Kodu**: Email'den gelen 6 haneli kodu girin
+- **3 Hak**: Yanlış girerseniz 3 kez deneme hakkınız var
+- **Başarılı**: İşlem onaylanır
+- **Başarısız**: İşlem iptal edilir
+
+## 🔧 API Endpoints
+
+### Kullanıcı İşlemleri
+- `POST /users/register` - Yeni kullanıcı kaydı
+- `GET /users` - Tüm kullanıcıları listele
+- `PUT /users/{user_id}` - Kullanıcı güncelle
+- `DELETE /users/{user_id}` - Kullanıcı sil
+
+### Ses İşlemleri
+- `POST /voice/enroll` - Ses kaydı al
+- `POST /voice/verify` - Ses doğrulama
+
+### OTP İşlemleri
+- `POST /otp/send` - OTP kodu gönder
+- `POST /otp/verify-interactive` - OTP doğrulama (3 hak)
+
+## 📁 Proje Yapısı
+
+```
+BankVoiceAuth/
+├── src/
+│   ├── api_server.py          # FastAPI ana sunucu
+│   ├── database.py            # SQLAlchemy modelleri
+│   ├── email_otp.py           # Email OTP sistemi
+│   ├── extract_mfcc.py        # MFCC özellik çıkarımı
+│   ├── record_audio.py        # Ses kaydı
+│   └── voice_match.py         # Ses eşleştirme
+├── cli_client.py              # CLI client
+├── docker-compose.yml         # Docker yapılandırması
+├── requirements.txt           # Python bağımlılıkları
+└── README.md                  # Bu dosya
+```
+
+## 🐳 Docker ile Çalıştırma
 
 ```bash
-# 1000 TL altı: ses doğrulama yok → direkt onay
-python -u src/transfer_flow.py --user 1001 --amount 900
+# Tüm servisleri başlat
+docker-compose up -d
 
-# 1000 TL ve üzeri: verify kaydı + eşleştirme + (gerekirse) SMS
-python -u src/transfer_flow.py --user 1001 --amount 1500
+# Logları görüntüle
+docker-compose logs -f
 
-# SMS yolunu denemek için (eşleştirmeyi zorlaştır): eşiği artır
-python -u src/transfer_flow.py --user 1001 --amount 1500 --threshold 0.99
-# SMS kodu demo: 123456
+# Servisleri durdur
+docker-compose down
 ```
+
+## 🔍 Ses Doğrulama Teknik Detayları
+
+- **MFCC Özellik Çıkarımı**: 13 katsayı, 25ms pencere, 10ms örtüşme
+- **Cosine Similarity**: En yüksek benzerlik skoru alınır
+- **Threshold**: 0.999999 (çok sıkı kontrol)
+- **Kalite Kontrolü**: SNR, clipping oranı kontrolü
+
+## 📧 Email OTP Sistemi
+
+- **Gmail SMTP**: smtp.gmail.com:587
+- **6 Haneli Kod**: Rastgele sayısal kod
+- **3 Deneme Hakkı**: Yanlış girilirse 3 kez deneme
+- **30 Dakika Geçerlilik**: Kod 30 dakika sonra geçersiz olur
+
+## 🚨 Hata Yönetimi
+
+- **Database Bağlantı Hataları**: Otomatik yeniden bağlanma
+- **Ses Kayıt Hataları**: Mikrofon erişim kontrolü
+- **Email Gönderim Hataları**: SMTP ayar kontrolü
+- **OTP Doğrulama Hataları**: Deneme sayısı takibi
+
+## 📝 Geliştirme Notları
+
+- **Threshold Ayarı**: `src/api_server.py` dosyasında `threshold` değerini değiştirin
+- **Email Ayarları**: `docker-compose.yml` dosyasında Gmail bilgilerini güncelleyin
+- **Database**: PostgreSQL kullanılıyor, veriler kalıcı olarak saklanıyor
+
+## 🤝 Katkıda Bulunma
+
+1. Fork yapın
+2. Feature branch oluşturun (`git checkout -b feature/amazing-feature`)
+3. Commit yapın (`git commit -m 'Add amazing feature'`)
+4. Push yapın (`git push origin feature/amazing-feature`)
+5. Pull Request oluşturun
+
+## 📄 Lisans
+
+Bu proje MIT lisansı altında lisanslanmıştır.
+
+## 🆘 Destek
+
+Sorunlar için GitHub Issues kullanın veya email gönderin.
+
 ---
 
-## Transfer Akışı (1000 TL eşiği + SMS OTP demo)
-
-Eşik: **1000 TL ve üzeri** işlemlerde ses doğrulaması yapılır. Ses kararı **ONAY** değilse SMS OTP ile ek doğrulama istenir.
-
-### Örnekler
-
-```bash
-# 1) 1000 TL altı → ses doğrulaması yapılmaz
-python -u src/transfer_flow.py --user 1001 --amount 900
-
-# 2) 1000 TL üstü → ses doğrulaması yapılır, "demo" OTP göster
-python -u src/transfer_flow.py --user 1001 --amount 1500 --sms-demo
-
-# 3) Eşiği değiştir (ör. 2000 TL)
-python -u src/transfer_flow.py --user 1001 --amount 1500 --amount-threshold 2000
-
-# 4) Ses eşiğini zorlaştırarak (sırf demo için) OTP’yi garanti tetiklemek:
-python -u src/transfer_flow.py --user 1001 --amount 1500 --sms-demo --threshold 0.999
-```
-### TOTP Notları
-- Kod **boşluksuz** girilmelidir (örn: 123456).
-- Telefon ve bilgisayar **saatleri senkron** olmalıdır (NTP). TOTP genelde **30 sn** penceresi kullanır.
-- Kod yanlışsa bir sonraki koda kadar bekleyip tekrar deneyin.
-
-## Yeni kullanıcı akışı (TOTP + otomatik enroll)
-
-1) **Kullanıcı için TOTP oluştur ve QR al:**
-```bash
-python -u src/otp_totp.py --enroll --user <USER_ID> --issuer BankVoiceAuth --label <USER_ID>
-```
-
-### windowsta QR aç
-```
-cmd.exe /c start "" "data/otp/user-<USER_ID>.png"
-```
-### ilk büyük transferde (enroll yoksa) OTP-fist + otomatik enroll 
-```
-python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider totp --post-otp-samples 3 --post-otp-duration 4
-```
-### Normal akış (enroll varken)
-```
-python -u src/transfer_flow.py --user <USER_ID> --amount 900
-python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider totp
-python -u src/transfer_flow.py --user <USER_ID> --amount 1500 --otp-provider sms --show-otp
-```
+**BankVoiceAuth** - Modern bankacılık için güvenli ses doğrulama sistemi 🏦🎤

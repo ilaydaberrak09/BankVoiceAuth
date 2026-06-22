@@ -46,42 +46,42 @@ def extract_mfcc_features(wav_path: Path) -> dict:
     return row
 
 def main():
-    parser = argparse.ArgumentParser(description="MFCC özellik çıkarımı")
+    parser = argparse.ArgumentParser(description="MFCC feature extraction")
     parser.add_argument("--mode", choices=["enroll", "verify", "raw"], default="raw",
-                        help="Hangi klasörden okuyacağını belirtir.")
-    parser.add_argument("--user", "--musteri", dest="user", type=str,
-                        help="mode=enroll/verify ise müşteri ID zorunludur.")
+                        help="Specify which folder to read from.")
+    parser.add_argument("--user", "--customer", dest="user", type=str,
+                        help="Customer ID required if mode=enroll/verify.")
     parser.add_argument("--out", type=str, default=None,
-                        help="Çıktı CSV dosyası (varsayılan otomatik isim).")
+                        help="Output CSV file (default auto-generated name).")
     args = parser.parse_args()
 
     # Girdi klasörü seçimi
     if args.mode in {"enroll", "verify"}:
         if not args.user:
-            print("❌ Bu mod için --user gerekli. Örn: --mode enroll --user 1001")
+            print(" --user required for this mode. Example: --mode enroll --user 1001")
             return 1
         in_dir = DATA_DIR / args.mode / str(args.user)
     else:
         in_dir = DATA_DIR / "raw"
 
     if not in_dir.exists():
-        print(f"❌ Girdi klasörü yok: {in_dir}")
+        print(f" Input folder not found: {in_dir}")
         return 1
 
     wavs = sorted(in_dir.glob("*.wav"))
     if not wavs:
-        print(f"⚠️ WAV bulunamadı: {in_dir}")
+        print(f" No WAV files found: {in_dir}")
         return 0
 
-    print(f"🔎 {len(wavs)} dosya bulundu, MFCC çıkarılıyor... ({in_dir})")
+    print(f" {len(wavs)} files found, extracting MFCC... ({in_dir})")
 
     rows = []
     for p in wavs:
         try:
             rows.append(extract_mfcc_features(p))
-            print(f"  ✔ {p.name}")
+            print(f"  [OK] {p.name}")
         except Exception as e:
-            print(f"  ✖ {p.name} atlandı: {e}")
+            print(f"  [ERR] {p.name} skipped: {e}")
 
     df = pd.DataFrame(rows)
 
@@ -96,7 +96,7 @@ def main():
             out_path = FEATURES_DIR / f"mfcc_raw_{stamp}.csv"
 
     df.to_csv(out_path, index=False)
-    print(f"✅ Özellikler yazıldı: {out_path} (satır: {len(df)}, sütun: {df.shape[1]})")
+    print(f" Features written: {out_path} (rows: {len(df)}, columns: {df.shape[1]})")
     return 0
 
 if __name__ == "__main__":
